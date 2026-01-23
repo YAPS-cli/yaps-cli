@@ -9,8 +9,9 @@ This document outlines all required Google Cloud Platform (GCP) configurations f
 4. [Configure OAuth2 Consent Screen](#configure-oauth2-consent-screen)
 5. [Create OAuth2 Credentials](#create-oauth2-credentials)
 6. [Required OAuth2 Scopes](#required-oauth2-scopes)
-7. [Callback URL Configuration](#callback-url-configuration)
-8. [Verification](#verification)
+7. [Create API Key](#create-api-key)
+8. [Callback URL Configuration](#callback-url-configuration)
+9. [Verification](#verification)
 
 ---
 
@@ -99,6 +100,7 @@ Before creating credentials, you must configure the OAuth consent screen.
 
    **Authorized redirect URIs**:
    - Add: `http://localhost:3000/callback`
+   > If facing failures without details from Google, try disabling adBlockers or try in a private tab.
 
 6. Click **"Create"**
 7. **Add Test Users**: After creating the OAuth client, you'll need to add your email as a test user:
@@ -163,6 +165,56 @@ The primary scope `https://www.googleapis.com/auth/youtube` grants:
 The secondary scope `https://www.googleapis.com/auth/userinfo.email` is optional but recommended for:
 - User verification
 - Debugging authentication issues
+
+---
+
+## Create API Key
+
+YAPS-CLI can use an **API Key** for public data operations (fetching video details, public playlists). This is **optional but recommended** as it:
+- Reduces quota usage (no OAuth token refresh overhead)
+- Simplifies setup for read-only operations
+- Allows better separation between read and write operations
+
+### API Key vs OAuth2
+
+| Operation | Requires | Recommended |
+|-----------|----------|-------------|
+| Fetch video details | API Key or OAuth2 | **API Key** |
+| Fetch public playlists | API Key or OAuth2 | **API Key** |
+| Fetch user's playlists | OAuth2 | **OAuth2** |
+| Create new playlist | OAuth2 | **OAuth2** |
+| Add videos to playlist | OAuth2 | **OAuth2** |
+
+### Steps to Create an API Key
+
+1. Navigate to **[APIs & Services > Credentials](https://console.cloud.google.com/apis/credentials)**
+
+2. Click **"+ CREATE CREDENTIALS"** at the top
+
+3. Select **"API key"**
+
+4. A dialog will appear with your new API key. Copy it immediately.
+
+5. **Restrict the API Key** (Recommended for security):
+   - Click on the API key you just created to edit it
+   - Under **Application restrictions**:
+     - Choose **"None"** for CLI usage (or **"IP addresses"** if running from a server)
+   - Under **API restrictions**:
+     - Select **"Restrict key"**
+     - Choose **"YouTube Data API v3"** only
+     - Click **"Save"**
+
+6. **Store the key in YAPS-CLI**:
+   ```bash
+   yaps config set api-key YOUR_API_KEY_HERE
+   ```
+
+### API Key Security
+
+- **Never commit API keys** to version control
+- The API key will be stored in your config file alongside OAuth credentials
+- If you enable config encryption, the API key will be encrypted as well
+- You can rotate the key anytime by running `yaps config set api-key NEW_KEY`
 
 ---
 

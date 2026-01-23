@@ -18,6 +18,7 @@ const (
 )
 
 // UpdatePlaylistOrder updates the order of videos in an existing playlist
+// Requires OAuth2 authentication
 // Note: This is expensive in terms of API quota (50 units per video update)
 // For large playlists, consider creating a new playlist instead
 func (c *Client) UpdatePlaylistOrder(ctx context.Context, playlistID string, videoIDs []string) error {
@@ -25,11 +26,12 @@ func (c *Client) UpdatePlaylistOrder(ctx context.Context, playlistID string, vid
 		return fmt.Errorf("no videos to update")
 	}
 
+	if c.clientType == ClientTypeAPIKey {
+		return fmt.Errorf("updating playlist order requires OAuth2 authentication, not API key")
+	}
+
 	// For each video, update its position
 	for i, videoID := range videoIDs {
-		if err := c.EnsureAuthenticated(ctx); err != nil {
-			return err
-		}
 
 		call := c.service.PlaylistItems.Update([]string{"snippet"}, &youtube.PlaylistItem{
 			Id: videoID, // Note: This is the playlistItem ID, not video ID
@@ -49,9 +51,10 @@ func (c *Client) UpdatePlaylistOrder(ctx context.Context, playlistID string, vid
 }
 
 // CreatePlaylist creates a new playlist with the given title
+// Requires OAuth2 authentication
 func (c *Client) CreatePlaylist(ctx context.Context, title string, description string) (string, error) {
-	if err := c.EnsureAuthenticated(ctx); err != nil {
-		return "", err
+	if c.clientType == ClientTypeAPIKey {
+		return "", fmt.Errorf("creating a playlist requires OAuth2 authentication, not API key")
 	}
 
 	playlist := &youtube.Playlist{
@@ -73,19 +76,24 @@ func (c *Client) CreatePlaylist(ctx context.Context, title string, description s
 }
 
 // AddVideosToPlaylist adds videos to a playlist in order
+// Requires OAuth2 authentication
 func (c *Client) AddVideosToPlaylist(ctx context.Context, playlistID string, videoIDs []string) error {
 	if len(videoIDs) == 0 {
 		return fmt.Errorf("no videos to add")
 	}
 
-	for _, videoID := range videoIDs {
-		if err := c.EnsureAuthenticated(ctx); err != nil {
-			return err
-		}
+	if c.clientType == ClientTypeAPIKey {
+		return fmt.Errorf("adding videos to a playlist requires OAuth2 authentication, not API key")
+	}
 
+	for i, videoID := range videoIDs {
+
+		// Set position to maintain order when adding (0 = append to end, but we set explicit position)
+		// Note: Position in insert specifies where to place the video item
 		call := c.service.PlaylistItems.Insert([]string{"snippet"}, &youtube.PlaylistItem{
 			Snippet: &youtube.PlaylistItemSnippet{
 				PlaylistId: playlistID,
+				Position:   int64(i), // Set explicit position to maintain order
 				ResourceId: &youtube.ResourceId{
 					Kind:    "youtube#video",
 					VideoId: videoID,
@@ -103,12 +111,9 @@ func (c *Client) AddVideosToPlaylist(ctx context.Context, playlistID string, vid
 }
 
 // GetPlaylistItemID retrieves the playlist item ID for a video in a playlist
+// Works with both API key (public playlists) and OAuth (user's playlists)
 // This is needed for updating the position of a video
 func (c *Client) GetPlaylistItemID(ctx context.Context, playlistID, videoID string) (string, error) {
-	if err := c.EnsureAuthenticated(ctx); err != nil {
-		return "", err
-	}
-
 	// Search for the playlist item
 	resp, err := c.service.PlaylistItems.List([]string{"id"}).
 		PlaylistId(playlistID).
@@ -126,10 +131,17 @@ func (c *Client) GetPlaylistItemID(ctx context.Context, playlistID, videoID stri
 	return resp.Items[0].Id, nil
 }
 
-// UpdatePlaylistWithSortedVideos updates or creates a playlist with sorted videos
-func (c *Client) UpdatePlaylistWithSortedVideos(ctx context.Context, playlistID string, videos []*Video, mode OutputMode) (string, error) {
+// UpdatePlaylistWithSortedVideos creates a new playlist with sorted videos
+// Requires OAuth2 authentication
+// Note: Due to API quota limits (~50 units per video), we always create a new playlist
+// rather than updating the existing one in place.
+func (c *Client) UpdatePlaylistWithSortedVideos(ctx context.Context, playlistID string, videos []*Video, sortCriterionLabel string) (string, error) {
 	if len(videos) == 0 {
 		return "", fmt.Errorf("no videos to sort")
+	}
+
+	if c.clientType == ClientTypeAPIKey {
+		return "", fmt.Errorf("creating/updating playlists requires OAuth2 authentication, not API key")
 	}
 
 	videoIDs := make([]string, len(videos))
@@ -137,34 +149,29 @@ func (c *Client) UpdatePlaylistWithSortedVideos(ctx context.Context, playlistID 
 		videoIDs[i] = v.ID
 	}
 
-	switch mode {
-	case OutputExisting:
-		// For existing playlist, we need to fetch playlist item IDs
-		// This is expensive, so we'll recommend creating a new playlist instead
-		return "", fmt.Errorf("updating existing playlist is not recommended due to API quota limits. Use --output new instead")
-
-	case OutputNew:
-		// Get original playlist info to create a similar title
-		info, err := c.GetPlaylistInfo(ctx, playlistID)
-		if err != nil {
-			return "", fmt.Errorf("failed to get playlist info: %w", err)
-		}
-
-		// Create new playlist
-		newTitle := fmt.Sprintf("%s (Sorted)", info.Snippet.Title)
-		newPlaylistID, err := c.CreatePlaylist(ctx, newTitle, info.Snippet.Description)
-		if err != nil {
-			return "", fmt.Errorf("failed to create new playlist: %w", err)
-		}
-
-		// Add videos in sorted order
-		if err := c.AddVideosToPlaylist(ctx, newPlaylistID, videoIDs); err != nil {
-			return "", fmt.Errorf("failed to add videos to new playlist: %w", err)
-		}
-
-		return newPlaylistID, nil
-
-	default:
-		return "", fmt.Errorf("invalid output mode: %s", mode)
+	// Get original playlist info to create a better title
+	info, err := c.GetPlaylistInfo(ctx, playlistID)
+	if err != nil {
+		return "", fmt.Errorf("failed to get playlist info: %w", err)
 	}
+
+	// Create new playlist with better naming
+	var newTitle string
+	if sortCriterionLabel != "" {
+		newTitle = fmt.Sprintf("%s (%s)", info.Snippet.Title, sortCriterionLabel)
+	} else {
+		newTitle = fmt.Sprintf("%s (Sorted)", info.Snippet.Title)
+	}
+
+	newPlaylistID, err := c.CreatePlaylist(ctx, newTitle, info.Snippet.Description)
+	if err != nil {
+		return "", fmt.Errorf("failed to create new playlist: %w", err)
+	}
+
+	// Add videos in sorted order
+	if err := c.AddVideosToPlaylist(ctx, newPlaylistID, videoIDs); err != nil {
+		return "", fmt.Errorf("failed to add videos to new playlist: %w", err)
+	}
+
+	return newPlaylistID, nil
 }

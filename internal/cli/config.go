@@ -12,6 +12,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var (
+	configSetKey   string
+	configSetValue string
+)
+
 var configCmd = &cobra.Command{
 	Use:   "config",
 	Short: "Configure YAPS with your GCP credentials",
@@ -20,12 +25,25 @@ This will guide you through:
 - Entering your GCP Client ID and Secret
 - Setting up the OAuth2 callback URL
 - Optional password encryption for stored credentials
-- Completing the OAuth2 flow to obtain access tokens`,
+- Completing the OAuth2 flow to obtain access tokens
+
+To set individual values, use: yaps config set <key> <value>
+  Available keys: api-key`,
 	RunE: runConfig,
 }
 
 func init() {
 	GetRootCommand().AddCommand(configCmd)
+
+	// Add 'set' subcommand
+	configSetCmd := &cobra.Command{
+		Use:   "set <key> <value>",
+		Short: "Set a configuration value",
+		Long:  "Set individual configuration values without running the full config wizard.",
+		Args:  cobra.ExactArgs(2),
+		RunE:  runConfigSet,
+	}
+	GetRootCommand().AddCommand(configSetCmd)
 }
 
 func runConfig(cmd *cobra.Command, args []string) error {
@@ -72,6 +90,35 @@ func runConfig(cmd *cobra.Command, args []string) error {
 				}
 			}
 			enableEncryption = cfg.Encrypted
+
+			// Check if existing tokens are valid
+			if cfg.AccessToken != "" {
+				fmt.Println("\nValidating existing tokens...")
+				tokenMgr := auth.NewTokenManager(cfg)
+				ctx := context.Background()
+
+				if err := tokenMgr.ValidateTokens(ctx); err != nil {
+					fmt.Printf("  Token validation failed: %v\n", err)
+					fmt.Println("  Will proceed with OAuth2 flow...")
+				} else {
+					fmt.Println("  Tokens are valid!")
+
+					// Ask if user wants to reconfigure anyway
+					reconfigure := false
+					prompt := &survey.Confirm{
+						Message: "Existing tokens are valid. Reconfigure anyway?",
+						Default: false,
+					}
+					if err := survey.AskOne(prompt, &reconfigure); err != nil {
+						return err
+					}
+
+					if !reconfigure {
+						fmt.Println("\n✓ Configuration is already valid. No changes made.")
+						return nil
+					}
+				}
+			}
 		} else {
 			// Create new config
 			cfg = config.New()
@@ -184,8 +231,63 @@ func runConfig(cmd *cobra.Command, args []string) error {
 		// Mark config as encrypted if password was provided
 		cfg.Encrypted = enableEncryption
 
-		// Save initial config with credentials
-		fmt.Println("\nSaving credentials...")
+		// Ask for API key (optional)
+		fmt.Println("\n" + strings.Repeat("-", 60))
+		fmt.Println("API Key Setup (Optional)")
+		fmt.Println(strings.Repeat("-", 60))
+		fmt.Println("An API key is optional but recommended for fetching public data.")
+		fmt.Println("It reduces quota usage and is faster than OAuth2 for read operations.")
+		fmt.Println("You can add it later with: yaps config set api-key YOUR_KEY")
+		fmt.Println()
+
+		addAPIKey := false
+		apiKeyPrompt := &survey.Confirm{
+			Message: "Add an API key now?",
+			Default: false,
+		}
+		if err := survey.AskOne(apiKeyPrompt, &addAPIKey); err != nil {
+			return err
+		}
+
+		if addAPIKey {
+			var apiKey string
+			apiKeyQuestion := &survey.Input{
+				Message: "API Key:",
+				Help:    "Enter your YouTube Data API v3 key from https://console.cloud.google.com/apis/credentials",
+			}
+			if err := survey.AskOne(apiKeyQuestion, &apiKey, survey.WithValidator(survey.Required)); err != nil {
+				return err
+			}
+			cfg.APIKey = strings.TrimSpace(apiKey)
+			fmt.Println("  API key saved")
+		} else {
+			fmt.Println("  Skipping API key (you can add it later)")
+		}
+
+		// Start OAuth2 flow (uses in-memory config before encryption)
+		fmt.Println("\nInitiating OAuth2 flow...")
+
+		authMgr := auth.NewManager(cfg)
+		ctx := context.Background()
+
+		token, err := authMgr.StartFlow(ctx)
+		if err != nil {
+			return fmt.Errorf("OAuth2 flow failed: %w", err)
+		}
+
+		// Update config with tokens
+		auth.UpdateConfigTokens(cfg, token)
+
+		// Encrypt and save config (now includes credentials, API key, and tokens)
+		if enableEncryption {
+			fmt.Println("\nEncrypting configuration...")
+			if err := cfg.Encrypt(password); err != nil {
+				return fmt.Errorf("failed to encrypt config: %w", err)
+			}
+		}
+
+		// Save config
+		fmt.Println("Saving configuration...")
 		if err := cfg.Save(); err != nil {
 			return fmt.Errorf("failed to save config: %w", err)
 		}
@@ -194,46 +296,6 @@ func runConfig(cmd *cobra.Command, args []string) error {
 			"yaps-cli",
 			"config.json",
 		)
-	}
-
-	// Start OAuth2 flow
-	fmt.Println("\nInitiating OAuth2 flow...")
-
-	authMgr := auth.NewManager(cfg)
-	ctx := context.Background()
-
-	token, err := authMgr.StartFlow(ctx)
-	if err != nil {
-		return fmt.Errorf("OAuth2 flow failed: %w", err)
-	}
-
-	// Load config again to get the saved state
-	cfg, err = config.Load()
-	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
-	}
-
-	// If encrypted, decrypt before adding tokens
-	if cfg.Encrypted {
-		if err := cfg.Decrypt(password); err != nil {
-			return fmt.Errorf("failed to decrypt config: %w", err)
-		}
-	}
-
-	// Update config with tokens
-	auth.UpdateConfigTokens(cfg, token)
-
-	// Encrypt if requested (now includes tokens)
-	if enableEncryption {
-		fmt.Println("\nEncrypting configuration with tokens...")
-		if err := cfg.Encrypt(password); err != nil {
-			return fmt.Errorf("failed to encrypt config: %w", err)
-		}
-	}
-
-	// Save config with tokens
-	if err := cfg.Save(); err != nil {
-		return fmt.Errorf("failed to save config: %w", err)
 	}
 
 	fmt.Println("\n✓ Configuration saved successfully!")
@@ -247,7 +309,75 @@ func runConfig(cmd *cobra.Command, args []string) error {
 		fmt.Println("  Note: You will be prompted for your password on each run.")
 	}
 
+	// Show API key status
+	if cfg.APIKey != "" {
+		fmt.Println("  API Key: Configured")
+	} else {
+		fmt.Println("  API Key: Not configured (add with: yaps config set api-key YOUR_KEY)")
+	}
+
 	fmt.Println("\nYou can now use 'yaps sort' to sort your playlists!")
+
+	return nil
+}
+
+// runConfigSet sets a single configuration value
+func runConfigSet(cmd *cobra.Command, args []string) error {
+	key := args[0]
+	value := args[1]
+
+	// Load existing config
+	cfg, err := config.Load()
+	if err != nil {
+		if err == config.ErrConfigNotFound {
+			// Create new config if it doesn't exist
+			cfg = config.New()
+		} else {
+			return fmt.Errorf("failed to load config: %w", err)
+		}
+	}
+
+	// If encrypted, prompt for password
+	var password string
+	if cfg.Encrypted {
+		passwordPrompt := &survey.Password{
+			Message: "Enter password to decrypt config:",
+		}
+		if err := survey.AskOne(passwordPrompt, &password, survey.WithValidator(survey.Required)); err != nil {
+			return err
+		}
+		if err := cfg.Decrypt(password); err != nil {
+			return fmt.Errorf("failed to decrypt config: %w", err)
+		}
+	}
+
+	// Set the value based on key
+	switch strings.ToLower(key) {
+	case "api-key", "apikey", "api_key":
+		cfg.APIKey = strings.TrimSpace(value)
+		fmt.Printf("Setting API key...\n")
+	default:
+		return fmt.Errorf("unknown config key: %s\nAvailable keys: api-key", key)
+	}
+
+	// Re-encrypt if needed
+	if cfg.Encrypted {
+		if err := cfg.Encrypt(password); err != nil {
+			return fmt.Errorf("failed to encrypt config: %w", err)
+		}
+	}
+
+	// Save config
+	if err := cfg.Save(); err != nil {
+		return fmt.Errorf("failed to save config: %w", err)
+	}
+
+	fmt.Println("✓ Configuration updated successfully!")
+	fmt.Printf("  Config location: %s/.config/%s/%s\n",
+		os.Getenv("HOME"),
+		"yaps-cli",
+		"config.json",
+	)
 
 	return nil
 }

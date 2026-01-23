@@ -65,6 +65,67 @@ func sortByDuration(videos []*youtube.Video, ascending bool) {
 	})
 }
 
+// sortByChannel sorts videos alphabetically by channel name (case-insensitive)
+func sortByChannel(videos []*youtube.Video, ascending bool) {
+	sort.SliceStable(videos, func(i, j int) bool {
+		channelI := strings.ToLower(videos[i].ChannelTitle)
+		channelJ := strings.ToLower(videos[j].ChannelTitle)
+
+		if ascending {
+			return channelI < channelJ
+		}
+		return channelI > channelJ
+	})
+}
+
+// sortByLanguage sorts videos alphabetically by language code
+func sortByLanguage(videos []*youtube.Video, ascending bool) {
+	sort.SliceStable(videos, func(i, j int) bool {
+		langI := strings.ToLower(videos[i].Language)
+		langJ := strings.ToLower(videos[j].Language)
+
+		// Put empty languages at the end
+		if langI == "" && langJ != "" {
+			return false
+		}
+		if langI != "" && langJ == "" {
+			return true
+		}
+
+		if ascending {
+			return langI < langJ
+		}
+		return langI > langJ
+	})
+}
+
+// sortByViewsPerTime sorts videos by views per hour since release
+func sortByViewsPerTime(videos []*youtube.Video, ascending bool) {
+	sort.SliceStable(videos, func(i, j int) bool {
+		// Calculate views per hour for each video
+		var viewsPerHourI, viewsPerHourJ float64
+
+		if !videos[i].PublishedAt.IsZero() {
+			hoursSinceI := float64(time.Since(videos[i].PublishedAt).Hours())
+			if hoursSinceI > 0 {
+				viewsPerHourI = float64(videos[i].ViewCount) / hoursSinceI
+			}
+		}
+
+		if !videos[j].PublishedAt.IsZero() {
+			hoursSinceJ := float64(time.Since(videos[j].PublishedAt).Hours())
+			if hoursSinceJ > 0 {
+				viewsPerHourJ = float64(videos[j].ViewCount) / hoursSinceJ
+			}
+		}
+
+		if ascending {
+			return viewsPerHourI < viewsPerHourJ
+		}
+		return viewsPerHourI > viewsPerHourJ
+	})
+}
+
 // Helper functions for displaying sort information
 
 // GetSortLabel returns a human-readable label for a sort criterion
@@ -80,6 +141,12 @@ func GetSortLabel(criterion SortCriterion) string {
 		return "View Count"
 	case SortByDuration:
 		return "Duration"
+	case SortByChannel:
+		return "Channel Name"
+	case SortByLanguage:
+		return "Language"
+	case SortByViewsPerTime:
+		return "Views Per Hour"
 	default:
 		return string(criterion)
 	}

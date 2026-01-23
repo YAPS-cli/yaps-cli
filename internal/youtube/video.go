@@ -10,15 +10,19 @@ import (
 
 // Video represents a YouTube video with its metadata
 type Video struct {
-	ID          string
-	Title       string
-	PublishedAt time.Time
-	ViewCount   int64
-	Duration    time.Duration
-	Position    int64 // Position in the original playlist
+	ID           string
+	Title        string
+	PublishedAt  time.Time
+	ViewCount    int64
+	Duration     time.Duration
+	Position     int64  // Position in the original playlist
+	ChannelID    string // Channel that uploaded the video
+	ChannelTitle string // Channel name
+	Language     string // Default audio language (may be empty)
 }
 
 // FetchVideoDetails fetches detailed information for multiple videos
+// Recommended to use API key client for this operation (no OAuth overhead)
 func (c *Client) FetchVideoDetails(ctx context.Context, videoIDs []string) (map[string]*Video, error) {
 	if len(videoIDs) == 0 {
 		return nil, nil
@@ -50,10 +54,6 @@ func (c *Client) FetchVideoDetails(ctx context.Context, videoIDs []string) (map[
 
 // fetchBatch fetches a batch of videos
 func (c *Client) fetchBatch(ctx context.Context, videoIDs []string) (map[string]*Video, error) {
-	if err := c.EnsureAuthenticated(ctx); err != nil {
-		return nil, err
-	}
-
 	resp, err := c.service.Videos.List([]string{"snippet", "contentDetails", "statistics"}).
 		Id(videoIDs...).
 		Context(ctx).
@@ -77,8 +77,16 @@ func (c *Client) fetchBatch(ctx context.Context, videoIDs []string) (map[string]
 // parseVideo parses a YouTube API video response into our Video struct
 func parseVideo(item *youtube.Video) (*Video, error) {
 	v := &Video{
-		ID:    item.Id,
-		Title: item.Snippet.Title,
+		ID:           item.Id,
+		Title:        item.Snippet.Title,
+		ChannelID:    item.Snippet.ChannelId,
+		ChannelTitle: item.Snippet.ChannelTitle,
+		Language:     item.Snippet.DefaultAudioLanguage,
+	}
+
+	// Fallback to default language if audio language is not set
+	if v.Language == "" {
+		v.Language = item.Snippet.DefaultLanguage
 	}
 
 	// Parse published date

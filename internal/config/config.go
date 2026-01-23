@@ -33,6 +33,7 @@ type Config struct {
 	TokenExpiry     time.Time `json:"tokenExpiry"`
 	Encrypted       bool      `json:"encrypted"`
 	EncryptedData   []byte    `json:"encryptedData,omitempty"`
+	APIKey          string    `json:"apiKey"` // API key for public data operations
 }
 
 // New creates a new Config with default values
@@ -153,6 +154,7 @@ func (c *Config) GetSensitiveData() map[string]string {
 		"gcpClientSecret": c.GcpClientSecret,
 		"accessToken":     c.AccessToken,
 		"refreshToken":    c.RefreshToken,
+		"apiKey":          c.APIKey,
 	}
 }
 
@@ -162,6 +164,7 @@ func (c *Config) SetSensitiveData(data map[string]string) {
 	c.GcpClientSecret = data["gcpClientSecret"]
 	c.AccessToken = data["accessToken"]
 	c.RefreshToken = data["refreshToken"]
+	c.APIKey = data["apiKey"]
 }
 
 // ClearSensitive clears all sensitive data from the config
@@ -170,5 +173,6 @@ func (c *Config) ClearSensitive() {
 	c.GcpClientSecret = ""
 	c.AccessToken = ""
 	c.RefreshToken = ""
+	c.APIKey = ""
 	c.EncryptedData = nil
 }

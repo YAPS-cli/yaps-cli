@@ -20,6 +20,12 @@ const (
 	SortByViews SortCriterion = "views"
 	// SortByDuration sorts by video duration
 	SortByDuration SortCriterion = "duration"
+	// SortByChannel sorts alphabetically by channel name
+	SortByChannel SortCriterion = "channel"
+	// SortByLanguage sorts alphabetically by language code
+	SortByLanguage SortCriterion = "language"
+	// SortByViewsPerTime sorts by views per hour since release
+	SortByViewsPerTime SortCriterion = "viewsPerTime"
 )
 
 // String returns the string representation of the sort criterion
@@ -40,8 +46,14 @@ func ParseSortCriterion(s string) (SortCriterion, error) {
 		return SortByViews, nil
 	case string(SortByDuration):
 		return SortByDuration, nil
+	case string(SortByChannel):
+		return SortByChannel, nil
+	case string(SortByLanguage):
+		return SortByLanguage, nil
+	case string(SortByViewsPerTime):
+		return SortByViewsPerTime, nil
 	default:
-		return "", fmt.Errorf("invalid sort criterion: %s (valid options: date, dateAdded, name, views, duration)", s)
+		return "", fmt.Errorf("invalid sort criterion: %s (valid options: date, dateAdded, name, views, duration, channel, language, viewsPerTime)", s)
 	}
 }
 
@@ -53,6 +65,9 @@ func AllSortCriteria() []SortCriterion {
 		SortByName,
 		SortByViews,
 		SortByDuration,
+		SortByChannel,
+		SortByLanguage,
+		SortByViewsPerTime,
 	}
 }
 
@@ -80,6 +95,12 @@ func Sort(videos []*youtube.Video, opts SortOptions) []*youtube.Video {
 		sortByViews(sorted, opts.Ascending)
 	case SortByDuration:
 		sortByDuration(sorted, opts.Ascending)
+	case SortByChannel:
+		sortByChannel(sorted, opts.Ascending)
+	case SortByLanguage:
+		sortByLanguage(sorted, opts.Ascending)
+	case SortByViewsPerTime:
+		sortByViewsPerTime(sorted, opts.Ascending)
 	default:
 		// Default to date added (original position)
 		sortByDateAdded(sorted, opts.Ascending)

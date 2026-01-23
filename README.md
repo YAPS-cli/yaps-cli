@@ -61,6 +61,29 @@ yaps auth refresh
 ```
 Manually refresh your access token using the stored refresh token.
 
+## ⚠️ API Quota Limitations
+
+**Important**: YouTube Data API has daily quota limits that affect playlist operations:
+
+| Operation | Quota Cost | Max per Day (10,000 quota) |
+|-----------|------------|-----------------------------|
+| Insert video to playlist | ~50 units | ~200 videos |
+| Fetch playlist items | ~5-100 units | Hundreds of playlists |
+| Fetch video details | ~1 unit per 50 videos | Thousands of videos |
+
+**Recommendations**:
+- For sorting: **Always create a new playlist** (`--output new`) - faster and uses less quota
+- Updating existing playlists in-place is **not available** due to quota costs (50 units per video position update)
+- The tool will warn you when approaching quota limits
+
+```bash
+# Recommended: Create new sorted playlist
+yaps sort --playlist PLabc123 --sort-by views --output new
+
+# Quota-efficient: Sort once, reuse the result
+yaps sort -p PLabc123 -s views -o new   # Creates "Playlist Name (Sorted)"
+```
+
 ## 🔧 Configuration
 
 ### Initial Setup

@@ -105,3 +105,42 @@ func (tm *TokenManager) ForceRefresh(ctx context.Context) error {
 
 	return tm.config.Save()
 }
+
+// ValidateTokens checks if the current tokens are valid by making a test API call
+func (tm *TokenManager) ValidateTokens(ctx context.Context) error {
+	// No tokens to validate
+	if tm.config.AccessToken == "" {
+		return fmt.Errorf("no access token configured")
+	}
+
+	// If token is expired but we have a refresh token, try to refresh
+	if tm.config.IsTokenExpired() && tm.config.RefreshToken != "" {
+		if err := tm.ForceRefresh(ctx); err != nil {
+			return fmt.Errorf("token expired and refresh failed: %w", err)
+		}
+		return nil
+	}
+
+	// Test the token with a simple API call to Google's userinfo endpoint
+	client, err := tm.HTTPClient(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to create HTTP client: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://www.googleapis.com/oauth2/v2/userinfo", nil)
+	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to validate token: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("token validation failed with status: %d", resp.StatusCode)
+	}
+
+	return nil
+}

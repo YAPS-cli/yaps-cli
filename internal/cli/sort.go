@@ -8,22 +8,29 @@ import (
 
 	stdsort "sort"
 
+	"yaps-cli/internal/config"
+	"yaps-cli/internal/models"
+	repo "yaps-cli/internal/repo"
+	"yaps-cli/internal/sort"
+	"yaps-cli/internal/youtube"
+	"yaps-cli/pkg/classifier"
+	"yaps-cli/pkg/memcache"
+	"yaps-cli/pkg/quota"
+
 	"github.com/AlecAivazis/survey/v2"
-	"github.com/YAPS-cli/yaps-cli/internal/config"
-	"github.com/YAPS-cli/yaps-cli/internal/sort"
-	"github.com/YAPS-cli/yaps-cli/internal/youtube"
 	"github.com/spf13/cobra"
 )
 
 var (
-	sortPlaylistID   string
-	sortBy           string
-	sortAscending    bool
-	sortDescending   bool
-	sortDecryptPass  string
-	sortFilterBy     string
-	sortFilterValue  string
+	sortPlaylistID    string
+	sortBy            string
+	sortAscending     bool
+	sortDescending    bool
+	sortDecryptPass   string
+	sortFilterBy      string
+	sortFilterValue   string
 	sortFilterExclude bool
+	sortCategoryBy    string
 )
 
 var sortCmd = &cobra.Command{
@@ -34,14 +41,19 @@ Creates a new playlist with the sorted videos (original playlist remains unchang
 
 When run without flags, an interactive mode guides you through:
 - Selecting a playlist from your account
-- Choosing sort criteria
+- Choosing sort criteria (can select multiple for multi-level sorting)
 - Optionally filtering by channel or language`,
 	Example: `  # Interactive mode
   yaps sort
 
-  # Direct mode with flags
-  yaps sort --playlist-id PLabc123 --sort-by views --desc --output new
-  yaps sort -p PLabc123 -s channel --asc -o new
+  # Single criterion sort
+  yaps sort -p PLabc123 -s views --desc
+
+  # Multi-criteria sort (sort by time, then by channel)
+  yaps sort -p PLabc123 -s date,channel
+
+  # Multi-criteria with directions (views descending, then channel ascending)
+  yaps sort -p PLabc123 -s views:desc,channel:asc
 
   # Filter by channel or language
   yaps sort -p PLabc123 -s date --filter-by channel --filter-value "ChannelName"
@@ -53,44 +65,76 @@ func init() {
 	GetRootCommand().AddCommand(sortCmd)
 
 	sortCmd.Flags().StringVarP(&sortPlaylistID, "playlist-id", "p", "", "YouTube playlist ID (interactive if not provided)")
-	sortCmd.Flags().StringVarP(&sortBy, "sort-by", "s", "", "Sort by: date, dateAdded, name, views, duration, channel, language")
-	sortCmd.Flags().BoolVar(&sortAscending, "asc", false, "Sort in ascending order")
-	sortCmd.Flags().BoolVar(&sortDescending, "desc", false, "Sort in descending order")
+	sortCmd.Flags().StringVarP(&sortBy, "sort-by", "s", "", "Sort by: date, dateAdded, name, views, duration, channel, language, viewsPerTime, category (comma-separated for multi-criteria, e.g., views:desc,channel:asc)")
+	sortCmd.Flags().BoolVar(&sortAscending, "asc", false, "Sort in ascending order (used when direction not specified in --sort-by)")
+	sortCmd.Flags().BoolVar(&sortDescending, "desc", false, "Sort in descending order (used when direction not specified in --sort-by)")
 	sortCmd.Flags().StringVar(&sortFilterBy, "filter-by", "", "Filter by: channel, language")
 	sortCmd.Flags().StringVar(&sortFilterValue, "filter-value", "", "Value to filter by")
 	sortCmd.Flags().BoolVar(&sortFilterExclude, "filter-exclude", false, "Exclude matching videos instead of including")
+	sortCmd.Flags().StringVar(&sortCategoryBy, "category-by", "", "Categorize videos by: educational, entertainment, news, music, sports, gaming, technology, lifestyle (requires PhishNet API)")
 }
 
 func runSort(cmd *cobra.Command, args []string) error {
+
+	appCtx := context.Background()
+
 	// Load config
 	cfg, err := loadConfigWithPassword()
 	if err != nil {
 		return err
 	}
 
-	ctx := context.Background()
+	// Initialize database
+	db, err := repo.DefaultSQLite()
+	if err != nil {
+		return fmt.Errorf("failed to open database: %w", err)
+	}
 
-	// Create YouTube clients
-	// We use two separate clients:
-	// 1. OAuth client - for user operations (fetch user's playlists, create playlist, add videos)
-	// 2. API key client - for public data (fetch video details, public playlist items)
-	// This separation optimizes quota usage and speed.
+	// Initialize video cache
+	videoCache, err := memcache.New()
+	if err != nil {
+		return fmt.Errorf("failed to initialize video cache: %w", err)
+	}
+
+	// Initialize QuotaManager
+	quotaManager := &quota.QuotaManager{}
 
 	// OAuth client for user operations (manage playlists)
 	fmt.Println("Connecting to YouTube (OAuth)...")
-	oauthClient, err := youtube.NewOAuth(ctx, cfg)
+	oauthClient, err := youtube.NewOAuth(
+		youtube.WithContext(appCtx),
+		youtube.WithConfig(cfg),
+	)
 	if err != nil {
 		return fmt.Errorf("failed to create OAuth client: %w", err)
 	}
 
+	videoRepo := repo.NewBaseRepo[models.Video](db)
+
 	// API key client for public data operations (fetch video details)
 	var apiKeyClient *youtube.Client
 	if cfg.APIKey != "" {
-		apiKeyClient, err = youtube.NewAPIKey(ctx, cfg)
+		// apiKeyClient, err = youtube.NewAPIKey(appCtx, cfg, quotaManager)
+		apiKeyClient, err = youtube.NewAPIKey(
+			youtube.WithContext(appCtx),
+			youtube.WithConfig(cfg),
+			youtube.WithQuotaManager(quotaManager),
+		)
 		if err != nil {
 			return fmt.Errorf("failed to create API key client: %w", err)
 		}
-		fmt.Println("Using API key for public data requests")
+		// Initialize in-memory cache
+		// Ensure videoCache is used as a VideoCache implementation
+		videos, err := videoRepo.FindAll()
+		if err != nil {
+			return fmt.Errorf("failed to load videos into cache: %w", err)
+		}
+
+		videoCache.AddVideos(models.ToStringMap(videos))
+
+		// Set up video cache on API key client
+		apiKeyClient.SetCache(videoCache)
+		fmt.Println("Using API key for public data requests (with cache)")
 	} else {
 		fmt.Println("Note: No API key configured. Using OAuth for all requests (slower, uses more quota).")
 		fmt.Println("      Add an API key with: yaps config set api-key YOUR_KEY")
@@ -107,7 +151,7 @@ func runSort(cmd *cobra.Command, args []string) error {
 	var playlistTitle string
 	if playlistID == "" {
 		// selectPlaylist needs OAuth (user's playlists)
-		selectedPlaylist, err := selectPlaylist(ctx, oauthClient)
+		selectedPlaylist, err := selectPlaylist(appCtx, oauthClient)
 		if err != nil {
 			return err
 		}
@@ -120,7 +164,7 @@ func runSort(cmd *cobra.Command, args []string) error {
 
 		// Try to fetch and show playlist info (may fail for system playlists like Watch Later)
 		// Use appropriate client based on whether playlist is user's or public
-		playlistInfo, err := client.GetPlaylistInfo(ctx, playlistID)
+		playlistInfo, err := client.GetPlaylistInfo(appCtx, playlistID)
 		if err != nil {
 			// System playlists (WL, LL, etc.) don't return metadata via Playlists.List
 			// Show friendly name for known system playlists
@@ -134,8 +178,14 @@ func runSort(cmd *cobra.Command, args []string) error {
 
 	// Fetch playlist items and video details early to show statistics
 	fmt.Println("\nFetching playlist items...")
-	playlistItems, err := client.FetchPlaylistItems(ctx, playlistID)
+	playlistItems, err := client.FetchPlaylistItems(appCtx, playlistID)
 	if err != nil {
+		// Check for quota exceeded error
+		if youtube.IsQuotaExceededError(err) {
+			return fmt.Errorf("YouTube API quota exceeded. Please wait until your quota resets (daily limit).\n\n" +
+				"You can check your quota usage at: https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas\n" +
+				"Quota resets at midnight Pacific Time.")
+		}
 		return fmt.Errorf("failed to fetch playlist items: %w", err)
 	}
 
@@ -160,8 +210,14 @@ func runSort(cmd *cobra.Command, args []string) error {
 
 	// Fetch video details
 	fmt.Println("Fetching video details...")
-	videoDetails, err := client.FetchVideoDetails(ctx, videoIDs)
+	videoDetails, err := client.FetchVideoDetails(appCtx, videoIDs)
 	if err != nil {
+		// Check for quota exceeded error
+		if youtube.IsQuotaExceededError(err) {
+			return fmt.Errorf("YouTube API quota exceeded. Please wait until your quota resets (daily limit).\n\n" +
+				"You can check your quota usage at: https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas\n" +
+				"Quota resets at midnight Pacific Time.")
+		}
 		return fmt.Errorf("failed to fetch video details: %w", err)
 	}
 
@@ -178,25 +234,71 @@ func runSort(cmd *cobra.Command, args []string) error {
 	showPlaylistStats(videos)
 
 	// Interactive sort criterion selection if not provided
-	var criterion sort.SortCriterion
+	var sortOpts sort.SortOptions
 	if sortBy == "" {
-		criterion, err = selectSortCriterion()
+		// Interactive mode - select single criterion for now
+		// TODO: Support multi-criteria in interactive mode
+		criterion, err := selectSortCriterion()
 		if err != nil {
 			return err
 		}
-	} else {
-		criterion, err = sort.ParseSortCriterion(sortBy)
+		ascending, err := selectSortDirection()
 		if err != nil {
 			return err
+		}
+		sortOpts = sort.SingleOption(criterion, ascending)
+	} else {
+		// Parse sort options from flag
+		defaultAscending := sortAscending
+		if sortDescending {
+			defaultAscending = false
+		}
+		sortOpts, err = parseSortOptions(sortBy, defaultAscending)
+		if err != nil {
+			return fmt.Errorf("invalid sort criteria: %w", err)
 		}
 	}
 
-	// Interactive sort direction if not provided
-	ascending := sortAscending
-	if !sortAscending && !sortDescending {
-		ascending, err = selectSortDirection()
+	// Handle categorization if enabled
+	var categorizedVideos map[string][]*youtube.Video
+	var sortCriterionLabel string
+
+	if sortCategoryBy != "" {
+		fmt.Println("Classifying videos for categorization...")
+		categorizedVideos, err = categorizeVideos(videos)
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to categorize videos: %w", err)
+		}
+
+		// Show category distribution
+		fmt.Println("\nCategory distribution:")
+		for category, videos := range categorizedVideos {
+			fmt.Printf("  %s: %d videos\n", category, len(videos))
+		}
+
+		// Ask user how to handle categorized videos
+		action := selectCategorizationAction()
+
+		switch action {
+		case "separate":
+			// Create separate playlists for each category
+			return createCategorizedPlaylists(appCtx, oauthClient, playlistTitle, "Categorized", categorizedVideos, sortOpts)
+		case "combined":
+			// Combine all videos and continue with normal sorting
+			var allVideos []*youtube.Video
+			for _, videos := range categorizedVideos {
+				allVideos = append(allVideos, videos...)
+			}
+			videos = allVideos
+		case "select":
+			// Let user select categories to include
+			selectedCategories := selectCategories(categorizedVideos)
+			var selectedVideos []*youtube.Video
+			for _, category := range selectedCategories {
+				selectedVideos = append(selectedVideos, categorizedVideos[category]...)
+			}
+			videos = selectedVideos
+			fmt.Printf("Selected %d videos from %d categories\n", len(selectedVideos), len(selectedCategories))
 		}
 	}
 
@@ -233,18 +335,11 @@ func runSort(cmd *cobra.Command, args []string) error {
 	}
 
 	// Sort videos
-	fmt.Printf("\nSorting by %s (%s)...\n", sort.GetSortLabel(criterion), sort.GetSortDirection(ascending))
-	opts := sort.SortOptions{
-		Criterion: criterion,
-		Ascending: ascending,
-	}
-	sortedVideos := sort.Sort(videos, opts)
+	fmt.Printf("\nSorting by %s...\n", formatSortOptionsLabel(sortOpts))
+	sortedVideos := sort.Sort(videos, sortOpts)
 
 	// Generate sort criterion label for playlist naming
-	sortCriterionLabel := sort.GetSortLabel(criterion)
-	if ascending {
-		sortCriterionLabel += " (Ascending)"
-	}
+	sortCriterionLabel = formatSortOptionsLabel(sortOpts)
 
 	// Show quota warning before creating playlist
 	fmt.Printf("\n⚠️  Quota Information:\n")
@@ -260,7 +355,7 @@ func runSort(cmd *cobra.Command, args []string) error {
 	// Create new playlist (requires OAuth)
 	fmt.Printf("\nCreating new sorted playlist: '%s (%s)'...\n",
 		playlistTitle, sortCriterionLabel)
-	newPlaylistID, err := oauthClient.UpdatePlaylistWithSortedVideos(ctx, playlistID, sortedVideos, sortCriterionLabel)
+	newPlaylistID, err := oauthClient.UpdatePlaylistWithSortedVideos(appCtx, playlistID, sortedVideos, sortCriterionLabel)
 	if err != nil {
 		return fmt.Errorf("failed to update playlist: %w", err)
 	}
@@ -269,6 +364,14 @@ func runSort(cmd *cobra.Command, args []string) error {
 	fmt.Println("\n✓ Sort completed successfully!")
 	fmt.Printf("  New playlist ID: %s\n", newPlaylistID)
 	fmt.Printf("  View at: https://www.youtube.com/playlist?list=%s\n", newPlaylistID)
+
+	// Show instant link alternative (no quota, can be saved manually)
+	if len(sortedVideos) <= 200 {
+		instantURL := fmt.Sprintf("https://www.youtube.com/watch_videos?video_ids=%s",
+			formatVideoIDsForInstantLink(sortedVideos))
+		fmt.Printf("\n  Instant link (no quota, save manually):\n")
+		fmt.Printf("    %s\n", instantURL)
+	}
 
 	// Show preview
 	if len(sortedVideos) > 0 {
@@ -294,6 +397,12 @@ func selectPlaylist(ctx context.Context, client *youtube.Client) (*youtube.Playl
 	fmt.Println("Fetching your playlists...")
 	playlists, err := client.FetchUserPlaylists(ctx)
 	if err != nil {
+		// Check for quota exceeded error
+		if youtube.IsQuotaExceededError(err) {
+			return nil, fmt.Errorf("YouTube API quota exceeded. Please wait until your quota resets (daily limit).\n\n" +
+				"You can check your quota usage at: https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas\n" +
+				"Quota resets at midnight Pacific Time.")
+		}
 		return nil, fmt.Errorf("failed to fetch playlists: %w", err)
 	}
 
@@ -532,4 +641,250 @@ func getSystemPlaylistName(playlistID string) string {
 	default:
 		return playlistID
 	}
+}
+
+// formatVideoIDsForInstantLink formats video IDs for the instant playlist link
+func formatVideoIDsForInstantLink(videos []*youtube.Video) string {
+	ids := make([]string, len(videos))
+	for i, v := range videos {
+		ids[i] = v.ID
+	}
+	return strings.Join(ids, ",")
+}
+
+// parseSortOptions parses a comma-separated list of sort criteria
+// Format: "criterion1:direction1,criterion2:direction2" e.g., "views:desc,channel:asc"
+// If direction is not specified, uses the global --asc/--desc flag
+func parseSortOptions(sortBy string, defaultAscending bool) (sort.SortOptions, error) {
+	if sortBy == "" {
+		return sort.SortOptions{}, nil
+	}
+
+	var options []sort.SortOption
+
+	parts := strings.Split(sortBy, ",")
+	for i, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+
+		// Check if direction is specified with colon
+		var criterion sort.SortCriterion
+		var ascending bool
+
+		if strings.Contains(part, ":") {
+			criterionParts := strings.SplitN(part, ":", 2)
+			criterionStr := strings.TrimSpace(criterionParts[0])
+			directionStr := strings.TrimSpace(criterionParts[1])
+
+			var err error
+			criterion, err = sort.ParseSortCriterion(criterionStr)
+			if err != nil {
+				return sort.SortOptions{}, err
+			}
+
+			// Parse direction
+			switch strings.ToLower(directionStr) {
+			case "asc", "ascending":
+				ascending = true
+			case "desc", "descending":
+				ascending = false
+			default:
+				return sort.SortOptions{}, fmt.Errorf("invalid direction '%s' for criterion %d (use asc/desc)", directionStr, i+1)
+			}
+		} else {
+			// No direction specified, use default
+			var err error
+			criterion, err = sort.ParseSortCriterion(part)
+			if err != nil {
+				return sort.SortOptions{}, err
+			}
+			ascending = defaultAscending
+		}
+
+		options = append(options, sort.SortOption{
+			Criterion: criterion,
+			Ascending: ascending,
+		})
+	}
+
+	if len(options) == 0 {
+		return sort.SortOptions{}, fmt.Errorf("no valid sort criteria specified")
+	}
+
+	return sort.SortOptions{Criteria: options}, nil
+}
+
+// formatSortOptionsLabel formats multiple sort criteria for display
+func formatSortOptionsLabel(opts sort.SortOptions) string {
+	if len(opts.Criteria) == 0 {
+		return "No criteria"
+	}
+
+	if len(opts.Criteria) == 1 {
+		opt := opts.Criteria[0]
+		label := sort.GetSortLabel(opt.Criterion)
+		if opt.Ascending {
+			label += " (Ascending)"
+		} else {
+			label += " (Descending)"
+		}
+		return label
+	}
+
+	// Multiple criteria
+	var labels []string
+	for _, opt := range opts.Criteria {
+		label := sort.GetSortLabel(opt.Criterion)
+		if opt.Ascending {
+			label += " (Asc)"
+		} else {
+			label += " (Desc)"
+		}
+		labels = append(labels, label)
+	}
+
+	// Join with " then " for clarity
+	return strings.Join(labels, " then ")
+}
+
+// categorizeVideos categorizes videos using the classifier
+func categorizeVideos(videos []*youtube.Video) (map[string][]*youtube.Video, error) {
+	// Check if classifier is enabled in config
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, fmt.Errorf("failed to load config: %w", err)
+	}
+
+	// Initialize classifier if enabled
+	if cfg.Classifier == nil || !cfg.Classifier.Enabled {
+		return nil, fmt.Errorf("categorization is not enabled in config. Please configure PhishNet API settings")
+	}
+
+	// Convert config.ClassifierConfig to classifier.Config
+	classifierConfig := classifier.Config{
+		APIURL:   cfg.Classifier.APIURL,
+		APIToken: cfg.Classifier.APIToken,
+		Timeout:  cfg.Classifier.Timeout,
+		Enabled:  cfg.Classifier.Enabled,
+	}
+
+	classifierInstance, err := classifier.NewClassifierFromConfig(classifierConfig)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create classifier: %w", err)
+	}
+
+	// Prepare videos for classification
+	videoMaps := make([]map[string]string, len(videos))
+	for i, v := range videos {
+		videoMaps[i] = map[string]string{
+			"title":       v.Title,
+			"description": v.Description,
+		}
+	}
+
+	// Classify videos
+	results, err := classifierInstance.ClassifyVideosBatch(videoMaps)
+	if err != nil {
+		return nil, fmt.Errorf("classification failed: %w", err)
+	}
+
+	// Group videos by category
+	categorized := make(map[string][]*youtube.Video)
+	for i, result := range results {
+		category := result.Category
+		if category == "" {
+			category = "other"
+		}
+		categorized[category] = append(categorized[category], videos[i])
+	}
+
+	return categorized, nil
+}
+
+// selectCategorizationAction lets user choose how to handle categorized videos
+func selectCategorizationAction() string {
+	options := []string{
+		"Create separate playlists for each category",
+		"Combine all categories and continue sorting",
+		"Select specific categories to include",
+	}
+
+	var selectedIndex int
+	prompt := &survey.Select{
+		Message: "How would you like to handle categorized videos?",
+		Options: options,
+	}
+
+	if err := survey.AskOne(prompt, &selectedIndex); err != nil {
+		return options[0] // Default to first option
+	}
+
+	switch selectedIndex {
+	case 0:
+		return "separate"
+	case 1:
+		return "combined"
+	case 2:
+		return "select"
+	default:
+		return "separate"
+	}
+}
+
+// selectCategories lets user select which categories to include
+func selectCategories(categorizedVideos map[string][]*youtube.Video) []string {
+	var options []string
+	for category := range categorizedVideos {
+		options = append(options, category)
+	}
+
+	var selectedIndices []int
+	prompt := &survey.MultiSelect{
+		Message: "Select categories to include:",
+		Options: options,
+	}
+
+	if err := survey.AskOne(prompt, &selectedIndices); err != nil {
+		return options // Default to all categories
+	}
+
+	var selectedCategories []string
+	for _, idx := range selectedIndices {
+		selectedCategories = append(selectedCategories, options[idx])
+	}
+
+	return selectedCategories
+}
+
+// createCategorizedPlaylists creates separate playlists for each category
+func createCategorizedPlaylists(ctx context.Context, client *youtube.Client, originalTitle, baseTitle string, categorizedVideos map[string][]*youtube.Video, sortOpts sort.SortOptions) error {
+	for category, videos := range categorizedVideos {
+		if len(videos) == 0 {
+			continue
+		}
+
+		// Create category-specific playlist name
+		categoryTitle := fmt.Sprintf("%s (%s - %s)", originalTitle, baseTitle, category)
+
+		fmt.Printf("\nCreating playlist for category '%s' (%d videos)...\n", category, len(videos))
+
+		// Sort videos within the category if needed
+		if sortOpts.Criteria != nil {
+			sortedVideos := sort.Sort(videos, sortOpts)
+			videos = sortedVideos
+		}
+
+		// Create the playlist
+		_, err := client.UpdatePlaylistWithSortedVideos(ctx, "", videos, categoryTitle)
+		if err != nil {
+			return fmt.Errorf("failed to create playlist for category %s: %w", category, err)
+		}
+
+		fmt.Printf("✓ Created playlist for %s\n", category)
+	}
+
+	fmt.Println("\n✓ Created categorized playlists successfully!")
+	return nil
 }

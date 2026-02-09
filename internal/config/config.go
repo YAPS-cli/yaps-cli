@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
+
+	"yaps-cli/pkg/classifier"
 )
 
 const (
@@ -25,23 +28,89 @@ var (
 
 // Config holds the application configuration
 type Config struct {
-	GcpClientID     string    `json:"gcpClientId"`
-	GcpClientSecret string    `json:"gcpClientSecret"`
-	Port            int       `json:"port"`
-	AccessToken     string    `json:"accessToken"`
-	RefreshToken    string    `json:"refreshToken"`
-	TokenExpiry     time.Time `json:"tokenExpiry"`
-	Encrypted       bool      `json:"encrypted"`
-	EncryptedData   []byte    `json:"encryptedData,omitempty"`
-	APIKey          string    `json:"apiKey"` // API key for public data operations
+	GcpClientID     string            `json:"gcpClientId"`
+	GcpClientSecret string            `json:"gcpClientSecret"`
+	Port            int               `json:"port"`
+	AccessToken     string            `json:"accessToken"`
+	RefreshToken    string            `json:"refreshToken"`
+	TokenExpiry     time.Time         `json:"tokenExpiry"`
+	Encrypted       bool              `json:"encrypted"`
+	EncryptedData   []byte            `json:"encryptedData,omitempty"`
+	APIKey          string            `json:"apiKey"` // API key for public data operations
+	Classifier      *ClassifierConfig `json:"classifier,omitempty"`
+}
+
+// ClassifierConfig holds configuration for the text classifier
+type ClassifierConfig struct {
+	APIURL   string `json:"api_url" yaml:"api_url"`
+	APIToken string `json:"api_token" yaml:"api_token"`
+	Timeout  int    `json:"timeout" yaml:"timeout"` // in seconds
+	Enabled  bool   `json:"enabled" yaml:"enabled"`
+}
+
+// loadFromEnvFile loads classifier configuration from .env file
+func (cc *ClassifierConfig) loadFromEnvFile() error {
+	// Create temporary classifier config to use LoadFromEnvFile
+	tempCfg := classifier.Config{
+		APIURL:   cc.APIURL,
+		APIToken: cc.APIToken,
+		Timeout:  cc.Timeout,
+		Enabled:  cc.Enabled,
+	}
+
+	if err := tempCfg.LoadFromEnvFile(); err != nil {
+		return err
+	}
+
+	// Update the config with values from .env
+	cc.APIURL = tempCfg.APIURL
+	cc.APIToken = tempCfg.APIToken
+	cc.Timeout = tempCfg.Timeout
+	cc.Enabled = tempCfg.Enabled
+
+	return nil
+}
+
+// LoadFromEnv loads from existing environment variables (for backward compatibility)
+func (cc *ClassifierConfig) LoadFromEnv() {
+	if url := os.Getenv("PHISHNET_API_URL"); url != "" {
+		cc.APIURL = url
+	}
+	if token := os.Getenv("PHISHNET_API_TOKEN"); token != "" {
+		cc.APIToken = token
+	}
+	if timeout := os.Getenv("PHISHNET_TIMEOUT"); timeout != "" {
+		if t, err := strconv.Atoi(timeout); err == nil {
+			cc.Timeout = t
+		}
+	}
+	if enabled := os.Getenv("PHISHNET_ENABLED"); enabled != "" {
+		cc.Enabled = enabled == "true" || enabled == "1"
+	}
 }
 
 // New creates a new Config with default values
 func New() *Config {
-	return &Config{
+	cfg := &Config{
 		Port:      3000,
 		Encrypted: false,
 	}
+
+	// Initialize classifier config
+	cfg.Classifier = &ClassifierConfig{
+		APIURL:   "http://localhost:8080",
+		APIToken: "sk-partner-abc123xyz",
+		Timeout:  30,
+		Enabled:  false,
+	}
+
+	// Try to load classifier config from .env file
+	if err := cfg.Classifier.loadFromEnvFile(); err != nil {
+		// Log but don't fail - environment loading is optional
+		fmt.Printf("Warning: failed to load classifier from .env: %v\n", err)
+	}
+
+	return cfg
 }
 
 // CallbackURL returns the full callback URL based on the configured port
@@ -149,13 +218,17 @@ func (c *Config) IsTokenExpired() bool {
 
 // GetSensitiveData returns a map of sensitive data that should be encrypted
 func (c *Config) GetSensitiveData() map[string]string {
-	return map[string]string{
+	data := map[string]string{
 		"gcpClientId":     c.GcpClientID,
 		"gcpClientSecret": c.GcpClientSecret,
 		"accessToken":     c.AccessToken,
 		"refreshToken":    c.RefreshToken,
 		"apiKey":          c.APIKey,
 	}
+	if c.Classifier != nil && c.Classifier.Enabled {
+		data["classifier_api_token"] = c.Classifier.APIToken
+	}
+	return data
 }
 
 // SetSensitiveData sets the sensitive data from a map
@@ -165,6 +238,9 @@ func (c *Config) SetSensitiveData(data map[string]string) {
 	c.AccessToken = data["accessToken"]
 	c.RefreshToken = data["refreshToken"]
 	c.APIKey = data["apiKey"]
+	if c.Classifier != nil {
+		c.Classifier.APIToken = data["classifier_api_token"]
+	}
 }
 
 // ClearSensitive clears all sensitive data from the config

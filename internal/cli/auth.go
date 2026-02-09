@@ -1,14 +1,15 @@
 package cli
 
 import (
+	"yaps-cli/internal/auth"
+	"yaps-cli/internal/config"
+
 	"context"
 	"fmt"
 	"time"
 
 	"github.com/AlecAivazis/survey/v2"
 	"github.com/spf13/cobra"
-	"github.com/YAPS-cli/yaps-cli/internal/auth"
-	"github.com/YAPS-cli/yaps-cli/internal/config"
 )
 
 var authDecryptPass string

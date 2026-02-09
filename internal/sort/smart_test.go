@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/YAPS-cli/yaps-cli/internal/youtube"
+	"yaps-cli/internal/youtube"
 )
 
 // Helper function to create test videos
@@ -137,10 +137,10 @@ func TestFindLISConsistency(t *testing.T) {
 // TestSmartSort tests the smart sort functionality
 func TestSmartSort(t *testing.T) {
 	tests := []struct {
-		name     string
-		videos   []*youtube.Video
-		criterion SortCriterion
-		ascending bool
+		name        string
+		videos      []*youtube.Video
+		criterion   SortCriterion
+		ascending   bool
 		wantMovesGE int // Minimum expected moves (there may be multiple valid LIS)
 		wantMovesLE int // Maximum expected moves
 	}{
@@ -205,10 +205,7 @@ func TestSmartSort(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			opts := SortOptions{
-				Criterion: tt.criterion,
-				Ascending: tt.ascending,
-			}
+			opts := SingleOption(tt.criterion, tt.ascending)
 
 			result := SmartSort(tt.videos, opts)
 
@@ -328,7 +325,7 @@ func TestQuotaEstimate(t *testing.T) {
 // TestSmartSortResultString tests the String() output
 func TestSmartSortResultString(t *testing.T) {
 	videos := makeVideosWithPositions([]string{"a", "b", "c"})
-	opts := SortOptions{Criterion: SortByName, Ascending: true}
+	opts := SingleOption(SortByName, true)
 	result := SmartSort(videos, opts)
 
 	s := result.String()
@@ -358,7 +355,7 @@ func TestAlreadySortedPlaylist(t *testing.T) {
 		makeTestVideo("d", 3, "2024-01-04T00:00:00Z"),
 	}
 
-	opts := SortOptions{Criterion: SortByName, Ascending: true}
+	opts := SingleOption(SortByName, true)
 	result := SmartSort(videos, opts)
 
 	// Already sorted, so LIS should be all videos
@@ -392,7 +389,7 @@ func TestReverseSortedPlaylist(t *testing.T) {
 		makeTestVideo("a", 3, "2024-01-04T00:00:00Z"),
 	}
 
-	opts := SortOptions{Criterion: SortByName, Ascending: true}
+	opts := SingleOption(SortByName, true)
 	result := SmartSort(videos, opts)
 
 	// Reverse sorted has LIS of 1 (any single element)
@@ -418,7 +415,7 @@ func TestLargePlaylist(t *testing.T) {
 		)
 	}
 
-	opts := SortOptions{Criterion: SortByName, Ascending: true}
+	opts := SingleOption(SortByName, true)
 	result := SmartSort(videos, opts)
 
 	// Check basic invariants
@@ -482,7 +479,7 @@ func BenchmarkSmartSort(b *testing.B) {
 		)
 	}
 
-	opts := SortOptions{Criterion: SortByName, Ascending: true}
+	opts := SingleOption(SortByName, true)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {

@@ -22,6 +22,13 @@ const (
 // Note: This is expensive in terms of API quota (50 units per video update)
 // For large playlists, consider creating a new playlist instead
 func (c *Client) UpdatePlaylistOrder(ctx context.Context, playlistID string, videoIDs []string) error {
+	// Check quota before proceeding
+	if c.quotaManager != nil {
+		if err := c.quotaManager.UseQuota("UpdatePlaylistOrder"); err != nil {
+			return fmt.Errorf("quota exceeded: %w", err)
+		}
+	}
+
 	if len(videoIDs) == 0 {
 		return fmt.Errorf("no videos to update")
 	}
@@ -53,8 +60,20 @@ func (c *Client) UpdatePlaylistOrder(ctx context.Context, playlistID string, vid
 // CreatePlaylist creates a new playlist with the given title
 // Requires OAuth2 authentication
 func (c *Client) CreatePlaylist(ctx context.Context, title string, description string) (string, error) {
+	return c.CreatePlaylistWithPrivacy(ctx, title, description, "public")
+}
+
+// CreatePlaylistWithPrivacy creates a new playlist with the given title, description, and privacy status
+// Requires OAuth2 authentication
+// Privacy status can be: "private", "public", or "unlisted"
+func (c *Client) CreatePlaylistWithPrivacy(ctx context.Context, title string, description string, privacyStatus string) (string, error) {
 	if c.clientType == ClientTypeAPIKey {
 		return "", fmt.Errorf("creating a playlist requires OAuth2 authentication, not API key")
+	}
+
+	// Validate privacy status
+	if privacyStatus != "private" && privacyStatus != "public" && privacyStatus != "unlisted" {
+		return "", fmt.Errorf("invalid privacy status: %s (must be private, public, or unlisted)", privacyStatus)
 	}
 
 	playlist := &youtube.Playlist{
@@ -63,7 +82,7 @@ func (c *Client) CreatePlaylist(ctx context.Context, title string, description s
 			Description: description,
 		},
 		Status: &youtube.PlaylistStatus{
-			PrivacyStatus: "public",
+			PrivacyStatus: privacyStatus,
 		},
 	}
 

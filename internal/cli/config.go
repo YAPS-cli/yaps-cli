@@ -6,9 +6,10 @@ import (
 	"os"
 	"strings"
 
+	"yaps-cli/internal/auth"
+	"yaps-cli/internal/config"
+
 	"github.com/AlecAivazis/survey/v2"
-	"github.com/YAPS-cli/yaps-cli/internal/auth"
-	"github.com/YAPS-cli/yaps-cli/internal/config"
 	"github.com/spf13/cobra"
 )
 
@@ -26,9 +27,10 @@ This will guide you through:
 - Setting up the OAuth2 callback URL
 - Optional password encryption for stored credentials
 - Completing the OAuth2 flow to obtain access tokens
+- Configuring video classifier settings
 
 To set individual values, use: yaps config set <key> <value>
-  Available keys: api-key`,
+  Available keys: api-key, classifier-api-url, classifier-api-token, classifier-enabled`,
 	RunE: runConfig,
 }
 
@@ -351,13 +353,31 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// Initialize classifier config if nil
+	if cfg.Classifier == nil {
+		cfg.Classifier = &config.ClassifierConfig{}
+	}
+
 	// Set the value based on key
 	switch strings.ToLower(key) {
 	case "api-key", "apikey", "api_key":
 		cfg.APIKey = strings.TrimSpace(value)
 		fmt.Printf("Setting API key...\n")
+	case "classifier-api-url", "classifier_api_url", "classifier-apiurl":
+		cfg.Classifier.APIURL = strings.TrimSpace(value)
+		fmt.Printf("Setting classifier API URL: %s\n", cfg.Classifier.APIURL)
+	case "classifier-api-token", "classifier_api_token", "classifier-apitoken":
+		cfg.Classifier.APIToken = strings.TrimSpace(value)
+		fmt.Printf("Setting classifier API token...\n")
+	case "classifier-enabled", "classifier_enabled":
+		enabled, err := parseBool(value)
+		if err != nil {
+			return fmt.Errorf("invalid value for classifier-enabled: %v (must be true/false)", value)
+		}
+		cfg.Classifier.Enabled = enabled
+		fmt.Printf("Setting classifier enabled: %v\n", cfg.Classifier.Enabled)
 	default:
-		return fmt.Errorf("unknown config key: %s\nAvailable keys: api-key", key)
+		return fmt.Errorf("unknown config key: %s\nAvailable keys: api-key, classifier-api-url, classifier-api-token, classifier-enabled", key)
 	}
 
 	// Re-encrypt if needed
@@ -380,4 +400,16 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 	)
 
 	return nil
+}
+
+// parseBool parses a string to boolean
+func parseBool(s string) (bool, error) {
+	switch strings.ToLower(s) {
+	case "true", "1", "yes", "on":
+		return true, nil
+	case "false", "0", "no", "off":
+		return false, nil
+	default:
+		return false, fmt.Errorf("invalid boolean value: %s", s)
+	}
 }

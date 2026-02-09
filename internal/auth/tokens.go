@@ -6,7 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/YAPS-cli/yaps-cli/internal/config"
+	"yaps-cli/internal/config"
+
 	"golang.org/x/oauth2"
 )
 

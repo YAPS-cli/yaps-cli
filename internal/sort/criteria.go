@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/YAPS-cli/yaps-cli/internal/youtube"
+	"yaps-cli/internal/youtube"
 )
 
 // sortByDate sorts videos by their published date

@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+	"yaps-cli/internal/config"
 
-	"github.com/YAPS-cli/yaps-cli/internal/config"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 )

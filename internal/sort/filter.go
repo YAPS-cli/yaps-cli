@@ -3,7 +3,7 @@ package sort
 import (
 	"strings"
 
-	"github.com/YAPS-cli/yaps-cli/internal/youtube"
+	"yaps-cli/internal/youtube"
 )
 
 // FilterCriterion defines the available filtering options

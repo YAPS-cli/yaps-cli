@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/YAPS-cli/yaps-cli/internal/cli"
+	"yaps-cli/internal/cli"
 )
 
 func main() {

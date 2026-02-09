@@ -3,7 +3,7 @@ package sort
 import (
 	"fmt"
 
-	"github.com/YAPS-cli/yaps-cli/internal/youtube"
+	"yaps-cli/internal/youtube"
 )
 
 // SortCriterion defines the available sorting options
@@ -71,39 +71,64 @@ func AllSortCriteria() []SortCriterion {
 	}
 }
 
-// SortOptions defines how to sort videos
-type SortOptions struct {
+// SortOption defines a single sort criterion with direction
+type SortOption struct {
 	Criterion SortCriterion
 	Ascending bool
 }
 
+// SortOptions defines multiple sort criteria with their directions
+// Criteria are applied in order (first is primary, then secondary, etc.)
+type SortOptions struct {
+	Criteria []SortOption
+}
+
+// SingleOption creates a SortOptions with a single criterion
+func SingleOption(criterion SortCriterion, ascending bool) SortOptions {
+	return SortOptions{
+		Criteria: []SortOption{{Criterion: criterion, Ascending: ascending}},
+	}
+}
+
 // Sort sorts a slice of videos according to the given options
+// For multiple criteria, uses stable sort applied in reverse order
+// (so the first criterion has the highest priority)
 func Sort(videos []*youtube.Video, opts SortOptions) []*youtube.Video {
 	// Make a copy to avoid modifying the original
 	sorted := make([]*youtube.Video, len(videos))
 	copy(sorted, videos)
 
-	// Apply the appropriate sort
-	switch opts.Criterion {
-	case SortByDate:
-		sortByDate(sorted, opts.Ascending)
-	case SortByDateAdded:
-		sortByDateAdded(sorted, opts.Ascending)
-	case SortByName:
-		sortByName(sorted, opts.Ascending)
-	case SortByViews:
-		sortByViews(sorted, opts.Ascending)
-	case SortByDuration:
-		sortByDuration(sorted, opts.Ascending)
-	case SortByChannel:
-		sortByChannel(sorted, opts.Ascending)
-	case SortByLanguage:
-		sortByLanguage(sorted, opts.Ascending)
-	case SortByViewsPerTime:
-		sortByViewsPerTime(sorted, opts.Ascending)
-	default:
+	if len(opts.Criteria) == 0 {
 		// Default to date added (original position)
-		sortByDateAdded(sorted, opts.Ascending)
+		sortByDateAdded(sorted, true)
+		return sorted
+	}
+
+	// Apply sorts in REVERSE order for stable sorting
+	// Last criterion is applied first (lowest priority)
+	// First criterion is applied last (highest priority)
+	for i := len(opts.Criteria) - 1; i >= 0; i-- {
+		opt := opts.Criteria[i]
+		switch opt.Criterion {
+		case SortByDate:
+			sortByDate(sorted, opt.Ascending)
+		case SortByDateAdded:
+			sortByDateAdded(sorted, opt.Ascending)
+		case SortByName:
+			sortByName(sorted, opt.Ascending)
+		case SortByViews:
+			sortByViews(sorted, opt.Ascending)
+		case SortByDuration:
+			sortByDuration(sorted, opt.Ascending)
+		case SortByChannel:
+			sortByChannel(sorted, opt.Ascending)
+		case SortByLanguage:
+			sortByLanguage(sorted, opt.Ascending)
+		case SortByViewsPerTime:
+			sortByViewsPerTime(sorted, opt.Ascending)
+		default:
+			// Unknown criterion, skip
+		}
 	}
 
 	return sorted

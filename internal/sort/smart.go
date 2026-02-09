@@ -3,15 +3,15 @@ package sort
 import (
 	"fmt"
 
-	"github.com/YAPS-cli/yaps-cli/internal/youtube"
+	"yaps-cli/internal/youtube"
 )
 
 // MoveOperation represents a single move operation for a video
 type MoveOperation struct {
-	VideoID    string
-	FromPos    int64 // Original position in playlist
-	ToPos      int64 // Target position in sorted order
-	QuotaCost  int   // API quota cost (50 for insert/update)
+	VideoID   string
+	FromPos   int64 // Original position in playlist
+	ToPos     int64 // Target position in sorted order
+	QuotaCost int   // API quota cost (50 for insert/update)
 }
 
 // SmartSortResult contains the result of smart sorting analysis
@@ -25,13 +25,13 @@ type SmartSortResult struct {
 	// Move operations to execute (optimized for minimal quota)
 	Moves []MoveOperation
 	// Quota estimates
-	QuotaForMoves    int
-	QuotaForNewList  int
-	QuotaSavings     int
+	QuotaForMoves   int
+	QuotaForNewList int
+	QuotaSavings    int
 	// Statistics
-	LISLength        int
-	TotalVideos      int
-	MovesRequired    int
+	LISLength     int
+	TotalVideos   int
+	MovesRequired int
 }
 
 // SmartSort analyzes videos and determines the optimal sorting strategy
@@ -44,9 +44,9 @@ func SmartSort(videos []*youtube.Video, opts SortOptions) *SmartSortResult {
 	if len(videos) == 0 {
 		return &SmartSortResult{
 			SortedVideos:    []*youtube.Video{},
-			QuotaForNewList:  1, // Just playlist creation
-			QuotaForMoves:    0,
-			QuotaSavings:     1,
+			QuotaForNewList: 1, // Just playlist creation
+			QuotaForMoves:   0,
+			QuotaSavings:    1,
 		}
 	}
 
@@ -77,12 +77,12 @@ func SmartSort(videos []*youtube.Video, opts SortOptions) *SmartSortResult {
 
 	// Create result
 	result := &SmartSortResult{
-		SortedVideos:    sorted,
-		TotalVideos:     len(videos),
-		LISLength:       len(lisIndices),
-		AlreadyCorrect:  make([]*youtube.Video, 0, len(lisIndices)),
-		NeedMove:        make([]*youtube.Video, 0),
-		Moves:           make([]MoveOperation, 0),
+		SortedVideos:   sorted,
+		TotalVideos:    len(videos),
+		LISLength:      len(lisIndices),
+		AlreadyCorrect: make([]*youtube.Video, 0, len(lisIndices)),
+		NeedMove:       make([]*youtube.Video, 0),
+		Moves:          make([]MoveOperation, 0),
 	}
 
 	// Mark LIS videos as already correct
@@ -301,7 +301,7 @@ func (r *SmartSortResult) String() string {
 // MinimalMovesToSort returns the minimum number of move operations required
 // to achieve the sorted order. This is useful for quota estimation.
 func MinimalMovesToSort(videos []*youtube.Video, criterion SortCriterion) int {
-	opts := SortOptions{Criterion: criterion, Ascending: true}
+	opts := SingleOption(criterion, true)
 	result := SmartSort(videos, opts)
 	return result.MovesRequired
 }
@@ -315,7 +315,7 @@ type QuotaEstimate struct {
 
 // EstimateQuota returns quota estimates for all sorting strategies
 func EstimateQuota(videos []*youtube.Video, criterion SortCriterion) *QuotaEstimate {
-	opts := SortOptions{Criterion: criterion, Ascending: true}
+	opts := SingleOption(criterion, true)
 	result := SmartSort(videos, opts)
 
 	return &QuotaEstimate{

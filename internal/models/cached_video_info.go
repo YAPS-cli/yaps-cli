@@ -21,7 +21,9 @@ func (c CachedVideoInfo) Table() string {
 	return "video_cache"
 }
 
-func (c CachedVideoInfo) GetIntID() int64 //blank implementation to satisfy Model interface
+func (c CachedVideoInfo) GetIntID() int64 {
+	return 0
+}
 
 func (c CachedVideoInfo) GetStringID() string {
 	return c.VideoID

@@ -9,6 +9,7 @@ Perfect for curating playlists by popularity, recency, length, or any API metric
 ## ✨ Features
 - 🔍 **Fetch & Analyze**: Pull playlist videos from any YouTube account/channel.
 - 📊 **Smart Reordering**: Sort by criteria like view count, upload date, engagement, or custom logic.
+- 🔄 **Sync & Store**: Backup all playlists to local database for offline analysis.
 - 🔄 **Seamless Updates**: Use Google OAuth2 to modify playlists (same ID or generate new).
 - ⚙️ **Configurable**: Define sort rules, analysis thresholds, and more.
 - 🌐 **API-First**: Leverages YouTube Data API v3 with secure auth flows.
@@ -60,6 +61,28 @@ Creates a new playlist sorted by views (highest first).
 yaps auth refresh
 ```
 Manually refresh your access token using the stored refresh token.
+
+## 🔄 Sync Commands
+
+```bash
+# Sync a specific playlist
+yaps sync --playlist-id PLXXXXXXXXXXXXX
+
+# Sync all playlists from your account
+yaps sync --all
+
+# List your playlists to find IDs
+yaps sync --list-playlists
+
+# Add an API key for read-only operations
+yaps sync --add-api-key YOUR_API_KEY
+```
+
+The sync command fetches videos from playlists and stores them locally in the database for offline analysis. All videos include the following fields:
+- video_id, title, description
+- view_count, published_at, duration
+- channel information
+- category (empty by default, for YAPS internal use)
 
 ## ⚠️ API Quota Limitations
 

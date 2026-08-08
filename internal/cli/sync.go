@@ -22,11 +22,8 @@ var syncCmd = &cobra.Command{
 	Long: `Sync command fetches playlist information and videos from YouTube and stores them in the local database.
 It allows you to maintain offline copies of your playlists for analysis and planning.
 
-Examples:
-  yaps sync --playlist-id PLXXXXXXXXXXXXX
-  yaps sync --playlist-id PLXXXXXXXXXXXXX --incremental
-  yaps sync --list-playlists
-  yaps sync --add-api-key YOUR_API_KEY`,
+Use --all to sync all playlists from your account, or use --playlist-id to sync a specific playlist.`,
+	RunE: runSync,
 }
 
 var (
@@ -36,6 +33,7 @@ var (
 	syncAddAPIKey     string
 	syncAPIKeyQuota   int
 	syncClassify      bool
+	syncAll           bool
 )
 
 func init() {
@@ -46,9 +44,12 @@ func init() {
 	syncCmd.Flags().StringVar(&syncAddAPIKey, "add-api-key", "", "Add a new API key for non-authenticated requests")
 	syncCmd.Flags().IntVar(&syncAPIKeyQuota, "api-key-quota", 10000, "Quota limit for the API key (default: 10000)")
 	syncCmd.Flags().BoolVar(&syncClassify, "classify", false, "Enable video classification during sync")
+	syncCmd.Flags().BoolVarP(&syncAll, "all", "a", false, "Sync all playlists from your account")
 }
 
-func runSync() error {
+
+
+func runSync(cmd *cobra.Command, args []string) error {
 	// Check if we want to list playlists
 	if syncListPlaylists {
 		return listUserPlaylists()
@@ -59,9 +60,14 @@ func runSync() error {
 		return addAPIKey(syncAddAPIKey, syncAPIKeyQuota)
 	}
 
+	// Check if we want to sync all playlists
+	if syncAll {
+		return syncAllPlaylists()
+	}
+
 	// Validate playlist ID
 	if syncPlaylistID == "" {
-		return fmt.Errorf("playlist ID is required. Use --playlist-id or --list-playlists to see available playlists")
+		return fmt.Errorf("playlist ID is required. Use --playlist-id, --all, or --list-playlists to see available playlists")
 	}
 
 	// Initialize database
@@ -336,4 +342,137 @@ func snippetToInt64(count *uint64) int64 {
 		return 0
 	}
 	return int64(*count)
+}
+
+// syncAllPlaylists syncs all playlists from the user's account
+func syncAllPlaylists() error {
+	// Load configuration
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("failed to load config: %w", err)
+	}
+
+	// Initialize database
+	db, err := repo.DefaultSQLite()
+	if err != nil {
+		return fmt.Errorf("failed to open database: %w", err)
+	}
+
+	// Create repositories
+	videoDBRepo := repo.NewVideoDBRepo(db)
+	playlistRepo := repo.NewBaseRepo[models.Playlist](db)
+
+	// Create YouTube client
+	ytClient, err := youtube.NewOAuth(
+		youtube.WithContext(context.Background()),
+		youtube.WithConfig(cfg),
+	)
+	if err != nil {
+		return fmt.Errorf("failed to create YouTube client: %w", err)
+	}
+
+	// Fetch user's playlists
+	playlists, err := ytClient.FetchUserPlaylists(context.Background())
+	if err != nil {
+		return fmt.Errorf("failed to list playlists: %w", err)
+	}
+
+	if len(playlists) == 0 {
+		fmt.Println("No playlists found.")
+		return nil
+	}
+
+	fmt.Printf("Found %d playlists to sync\n", len(playlists))
+	fmt.Println(strings.Repeat("-", 50))
+
+	// Process each playlist
+	for i, playlist := range playlists {
+		fmt.Printf("\n🔄 Syncing playlist %d/%d: %s\n", i+1, len(playlists), playlist.Title)
+
+		// Get or create playlist record
+		playlistID, err := getOrCreatePlaylist(playlistRepo, ytClient, playlist.ID)
+		if err != nil {
+			fmt.Printf("⚠️  Failed to process playlist %s: %v\n", playlist.ID, err)
+			continue
+		}
+
+		// Get all videos from playlist
+		items, err := ytClient.FetchPlaylistItems(context.Background(), playlist.ID)
+		if err != nil {
+			fmt.Printf("⚠️  Failed to fetch playlist videos: %v\n", err)
+			continue
+		}
+
+		fmt.Printf("  Found %d videos\n", len(items))
+
+		// Process each video
+		for j, item := range items {
+			fmt.Printf("\r  Processing video %d/%d: %s", j+1, len(items), item.VideoID)
+
+			// Get video details
+			video, err := ytClient.GetVideo(item.VideoID)
+			if err != nil {
+				fmt.Printf("\n  ⚠️  Failed to get video %s: %v\n", item.VideoID, err)
+				continue
+			}
+
+			// Create video DB record
+			videoDB := models.VideoDB{
+				ID:           item.VideoID,
+				Title:        video.Snippet.Title,
+				Description:  video.Snippet.Description,
+				ViewCount:    0,
+				PublishedAt:  time.Time{},
+				Duration:     "",
+				Category:     "", // Empty by default
+				ChannelID:    video.Snippet.ChannelId,
+				ChannelTitle: video.Snippet.ChannelTitle,
+				PlaylistID:   playlistID,
+				LastSync:     time.Now(),
+			}
+
+			// Set published time
+			if video.Snippet.PublishedAt != "" {
+				publishedAt, err := time.Parse(time.RFC3339, video.Snippet.PublishedAt)
+				if err == nil {
+					videoDB.PublishedAt = publishedAt
+				}
+			}
+
+			// Set view count
+			if video.Statistics != nil && video.Statistics.ViewCount > 0 {
+				videoDB.ViewCount = int64(video.Statistics.ViewCount)
+			}
+
+			// Set duration
+			if video.ContentDetails != nil && video.ContentDetails.Duration != "" {
+				videoDB.Duration = video.ContentDetails.Duration
+			}
+
+			// Upsert video
+			if err := videoDBRepo.UpsertVideo(videoDB); err != nil {
+				fmt.Printf("\n  ⚠️  Failed to save video %s: %v\n", item.VideoID, err)
+				continue
+			}
+		}
+
+		fmt.Printf("\n  ✅ Synced %d videos\n", len(items))
+	}
+
+	fmt.Println("\n" + strings.Repeat("=", 50))
+	fmt.Println("✅ All playlists synced successfully!")
+
+	// Show summary
+	fmt.Println("\n📊 Sync Summary:")
+	var totalVideos int64
+	playlistCounts, err := videoDBRepo.CountVideosByPlaylist()
+	if err == nil {
+		for _, count := range playlistCounts {
+			totalVideos += count["video_count"].(int64)
+		}
+	}
+	fmt.Printf("Total playlists: %d\n", len(playlists))
+	fmt.Printf("Total videos: %d\n", totalVideos)
+
+	return nil
 }

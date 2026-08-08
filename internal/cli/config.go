@@ -94,6 +94,7 @@ func runConfig(cmd *cobra.Command, args []string) error {
 			enableEncryption = cfg.Encrypted
 
 			// Check if existing tokens are valid
+			needsReauth := false
 			if cfg.AccessToken != "" {
 				fmt.Println("\nValidating existing tokens...")
 				tokenMgr := auth.NewTokenManager(cfg)
@@ -102,6 +103,7 @@ func runConfig(cmd *cobra.Command, args []string) error {
 				if err := tokenMgr.ValidateTokens(ctx); err != nil {
 					fmt.Printf("  Token validation failed: %v\n", err)
 					fmt.Println("  Will proceed with OAuth2 flow...")
+					needsReauth = true
 				} else {
 					fmt.Println("  Tokens are valid!")
 
@@ -119,7 +121,51 @@ func runConfig(cmd *cobra.Command, args []string) error {
 						fmt.Println("\n✓ Configuration is already valid. No changes made.")
 						return nil
 					}
+					needsReauth = true
 				}
+			} else {
+				needsReauth = true
+			}
+
+			// Re-authenticate using existing GCP credentials
+			if needsReauth {
+				fmt.Println("\nRe-authenticating with existing GCP credentials...")
+				fmt.Printf("  Client ID: %s...%s\n", cfg.GcpClientID[:8], cfg.GcpClientID[len(cfg.GcpClientID)-4:])
+
+				authMgr := auth.NewManager(cfg)
+				ctx := context.Background()
+
+				token, err := authMgr.StartFlow(ctx)
+				if err != nil {
+					return fmt.Errorf("OAuth2 flow failed: %w", err)
+				}
+
+				// Update config with new tokens
+				auth.UpdateConfigTokens(cfg, token)
+
+				// Re-encrypt if needed
+				if enableEncryption && password != "" {
+					if err := cfg.Encrypt(password); err != nil {
+						return fmt.Errorf("failed to encrypt config: %w", err)
+					}
+				}
+
+				// Save config
+				if err := cfg.Save(); err != nil {
+					return fmt.Errorf("failed to save config: %w", err)
+				}
+
+				fmt.Println("\n✓ Configuration saved successfully!")
+				fmt.Printf("  Config location: %s/.config/%s/%s\n",
+					os.Getenv("HOME"),
+					"yaps-cli",
+					"config.json",
+				)
+				if cfg.APIKey != "" {
+					fmt.Println("  API Key: Configured")
+				}
+				fmt.Println("\nYou can now use 'yaps sort' to sort your playlists!")
+				return nil
 			}
 		} else {
 			// Create new config

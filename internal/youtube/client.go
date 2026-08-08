@@ -87,20 +87,21 @@ func NewOAuth(opts ...ClientOption) (*Client, error) {
 		opt(client)
 	}
 
+	// Create token manager before validation (required for OAuth clients)
+	if client.config != nil {
+		tokenMgr := auth.NewTokenManager(client.config)
+		if err := tokenMgr.EnsureAuthenticated(client.ctx); err != nil {
+			return nil, fmt.Errorf("authentication failed: %w", err)
+		}
+		client.tokenMgr = tokenMgr
+	}
+
 	if err := client.IsValid(); err != nil {
 		return nil, fmt.Errorf("invalid client configuration: %w", err)
 	}
 
-	// Ensure we have a valid token
-	tokenMgr := auth.NewTokenManager(client.config)
-	if err := tokenMgr.EnsureAuthenticated(client.ctx); err != nil {
-		return nil, fmt.Errorf("authentication failed: %w", err)
-	}
-
-	client.tokenMgr = tokenMgr
-
 	// Create HTTP client with OAuth2 transport
-	httpClient, err := tokenMgr.HTTPClient(client.ctx)
+	httpClient, err := client.tokenMgr.HTTPClient(client.ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create HTTP client: %w", err)
 	}

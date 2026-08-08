@@ -1,0 +1,31 @@
+{
+  "env": {
+    "ANTHROPIC_AUTH_TOKEN": "5f00e2cf83a04ff09f065d5965342881.GeKCj1bqmWRPjxN4",
+    "ANTHROPIC_BASE_URL": "https://api.z.ai/api/anthropic",
+    "API_TIMEOUT_MS": "3000000",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "glm-4.7",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "glm-4.5-air",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "glm-4.5-air"
+  },
+  "permissions": {
+    "allow": [
+      "Bash(go mod download:*)",
+      "Bash(go mod tidy:*)",
+      "Bash(go build:*)",
+      "Bash(./bin/yaps:*)",
+      "Bash(lsof:*)",
+      "Bash(ss:*)",
+      "Bash(sudo:*)",
+      "Bash(go get:*)",
+      "Bash(go build ./..)",
+      "Bash(go test:*)",
+      "Bash(./yaps:*)",
+      "Bash(go run:*)",
+      "Bash(go doc:*)",
+      "Bash(git diff:*)",
+      "Bash(go fmt:*)",
+      "Bash(find:*)",
+      "Bash(git checkout:*)"
+    ]
+  }
+}

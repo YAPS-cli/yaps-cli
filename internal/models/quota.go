@@ -70,9 +70,13 @@ func (QuotaStatus) Table() string {
 	return "quota_statuses"
 }
 
-func (q QuotaStatus) GetIntID() int64 //blank implementation to satisfy Model interface
+func (q QuotaStatus) GetIntID() int64 {
+	return 0
+}
 
-func (q QuotaStatus) GetStringID() string //blank implementation to satisfy Model interface
+func (q QuotaStatus) GetStringID() string {
+	return ""
+}
 
 // UnavailableVideo represents a video that couldn't be fetched
 type UnavailableVideo struct {
@@ -86,7 +90,9 @@ func (UnavailableVideo) Table() string {
 	return "unavailable_videos"
 }
 
-func (u UnavailableVideo) GetIntID() int64 //blank implementation to satisfy Model interface
+func (u UnavailableVideo) GetIntID() int64 {
+	return 0
+}
 
 func (u UnavailableVideo) GetStringID() string {
 	return u.VideoID
